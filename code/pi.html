@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { 
+      font-family: Arial, sans-serif; 
+      background: #2D2D2D; 
+      color: #CCCCCC;
+      padding: 8px;
+      font-size: 13px;
+    }
+    .row { 
+      display: flex; 
+      align-items: center; 
+      margin-bottom: 8px; 
+      gap: 8px;
+    }
+    label { 
+      width: 90px; 
+      flex-shrink: 0; 
+      text-align: right;
+      color: #999;
+    }
+    input[type=text], input[type=password] { 
+      flex: 1; 
+      background: #3D3D3D; 
+      border: 1px solid #555; 
+      border-radius: 3px;
+      color: #EEE; 
+      padding: 4px 6px;
+      font-size: 13px;
+    }
+    input[type=checkbox] { width: 16px; height: 16px; }
+    button {
+      width: 100%;
+      margin-top: 4px;
+      padding: 7px;
+      background: #4C75A3;
+      border: none;
+      border-radius: 4px;
+      color: white;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover { background: #5A8DC0; }
+    .note { color: #777; font-size: 11px; margin: -4px 0 8px 98px; }
+    #status {
+      margin-top: 8px;
+      padding: 6px;
+      border-radius: 4px;
+      font-size: 12px;
+      display: none;
+      text-align: center;
+    }
+    .ok  { background: #1a3a1a; color: #7FD97F; display: block !important; }
+    .err { background: #3a1a1a; color: #D97F7F; display: block !important; }
+  </style>
+</head>
+<body>
+
+  <div class="row">
+    <label>HA Host</label>
+    <input type="text" id="ha_host" placeholder="192.168.1.50">
+  </div>
+  <div class="row">
+    <label>HA Port</label>
+    <input type="text" id="ha_port" placeholder="8123">
+  </div>
+  <div class="row">
+    <label>Use SSL</label>
+    <input type="checkbox" id="use_ssl">
+  </div>
+  <div class="row">
+    <label>Token</label>
+    <input type="password" id="ha_token" placeholder="Long-lived access token">
+  </div>
+  <p class="note">HA Profile → Security → Long-Lived Access Tokens</p>
+  <div class="row">
+    <label>Entity ID</label>
+    <input type="text" id="ha_entity" placeholder="sensor.phone_battery_level">
+  </div>
+  <p class="note">Developer Tools → States → search "battery"</p>
+
+  <button onclick="saveSettings()">Save Settings</button>
+  <div id="status"></div>
+
+<script>
+  var websocket = null;
+  var uuid = null;
+
+  function connectElgato() {
+    var params = new URLSearchParams(window.location.search);
+    var port           = params.get("port");
+    uuid               = params.get("propertyInspectorUUID");
+    var registerEvent  = params.get("registerEvent");
+
+    websocket = new WebSocket("ws://127.0.0.1:" + port);
+
+    websocket.onopen = function() {
+      // Register PI
+      websocket.send(JSON.stringify({
+        event: registerEvent,
+        uuid: uuid
+      }));
+      // Request current settings
+      websocket.send(JSON.stringify({
+        event: "getSettings",
+        context: uuid
+      }));
+    };
+
+    websocket.onmessage = function(evt) {
+      var data = JSON.parse(evt.data);
+      if (data.event === "didReceiveSettings") {
+        var s = data.payload && data.payload.settings ? data.payload.settings : {};
+        setValue("ha_host",   s.ha_host   || "");
+        setValue("ha_port",   s.ha_port   || "8123");
+        setValue("ha_token",  s.ha_token  || "");
+        setValue("ha_entity", s.ha_entity || "");
+        document.getElementById("use_ssl").checked = !!s.use_ssl;
+      }
+    };
+  }
+
+  function setValue(id, val) {
+    var el = document.getElementById(id);
+    if (el) el.value = val;
+  }
+
+  function saveSettings() {
+    var ha_host   = document.getElementById("ha_host").value.trim();
+    var ha_token  = document.getElementById("ha_token").value.trim();
+    var ha_entity = document.getElementById("ha_entity").value.trim();
+
+    if (!ha_host || !ha_token || !ha_entity) {
+      showStatus("Host, Token, and Entity ID are all required.", false);
+      return;
+    }
+
+    var settings = {
+      ha_host:   ha_host,
+      ha_port:   document.getElementById("ha_port").value.trim() || "8123",
+      ha_token:  ha_token,
+      ha_entity: ha_entity,
+      use_ssl:   document.getElementById("use_ssl").checked
+    };
+
+    websocket.send(JSON.stringify({
+      event:   "setSettings",
+      context: uuid,
+      payload: settings
+    }));
+
+    // Tell the plugin to reload
+    websocket.send(JSON.stringify({
+      event:   "sendToPlugin",
+      context: uuid,
+      action:  "com.greg.habattery.battery",
+      payload: { type: "settingsUpdated" }
+    }));
+
+    showStatus("Saved! Button should update in a few seconds.", true);
+  }
+
+  function showStatus(msg, ok) {
+    var el = document.getElementById("status");
+    el.textContent = msg;
+    el.className = ok ? "ok" : "err";
+    setTimeout(function() { el.className = ""; }, 5000);
+  }
+
+  connectElgato();
+</script>
+</body>
+</html>
